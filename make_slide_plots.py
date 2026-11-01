@@ -1,13 +1,16 @@
 import os
+import sys
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import average_precision_score, precision_recall_curve
 
-MODEL_TABLE = "data/processed/model_table.csv"
-PREDS = "data/processed/test_predictions.csv"
-OUT_DIR = "data/processed/slides"
+THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
+RUN = f"data/processed/spike_{int(THRESHOLD)}"
+MODEL_TABLE = f"{RUN}/model_table.csv"
+PREDS = f"{RUN}/test_predictions.csv"
+OUT_DIR = f"{RUN}/slides"
 os.makedirs(OUT_DIR, exist_ok=True)
 
 NAMES = ["never_spike", "persistence", "logistic", "random_forest", "boosting"]
@@ -38,7 +41,7 @@ ax.bar(by_year.index, by_year.values,
        color=["#2E7D5B" if y <= 2023 else "#B0523B" for y in by_year.index])
 ax.set_xticks(by_year.index)
 ax.set_xticklabels([str(y) if y < 2026 else "2026*" for y in by_year.index])
-ax.set_ylabel("Hours above $100/MWh (%)")
+ax.set_ylabel(f"Hours above ${THRESHOLD:,.0f}/MWh (%)")
 ax.set_title("Price spikes by year in Houston")
 fig.text(0.01, 0.01, "Green = training years, red = test years. *2026 runs through October 24.",
          fontsize=8, color="#555555")
@@ -78,7 +81,7 @@ fig.savefig(f"{OUT_DIR}/3_precision_recall.png", dpi=200)
 plt.close(fig)
 
 # 4. Spike after a spike
-hot = test_df[test_df["price_lag1"] > 100]
+hot = test_df["price_lag1"] > THRESHOLD
 cold = test_df[test_df["price_lag1"] <= 100]
 rates = [hot["spike"].mean(), cold["spike"].mean(), test_df["spike"].mean()]
 counts = [len(hot), len(cold), len(test_df)]

@@ -1,12 +1,16 @@
 import numpy as np
 import pandas as pd
+import os
+import sys
 import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import average_precision_score, precision_recall_curve
 
-MODEL_TABLE = "data/processed/model_table.csv"
-PREDS = "data/processed/test_predictions.csv"
-PLOT = "data/processed/pr_curves.png"
+THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
+RUN = f"data/processed/spike_{int(THRESHOLD)}"
+MODEL_TABLE = f"{RUN}/model_table.csv"
+PREDS = f"{RUN}/test_predictions.csv"
+PLOT = f"{RUN}/pr_curves.png"
 
 # Feature groups: each group is shuffled as a unit
 GROUPS = {

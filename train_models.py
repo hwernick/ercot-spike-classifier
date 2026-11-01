@@ -1,5 +1,7 @@
 import numpy as np
 import pandas as pd
+import os
+import sys
 from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import TimeSeriesSplit
@@ -9,8 +11,10 @@ from sklearn.inspection import permutation_importance
 from sklearn.metrics import (average_precision_score, roc_auc_score, brier_score_loss,
                              f1_score, precision_score, recall_score)
 
-IN = "data/processed/model_table.csv"
-OUT = "data/processed/test_predictions.csv"
+THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
+RUN = f"data/processed/spike_{int(THRESHOLD)}"
+IN = f"{RUN}/model_table.csv"
+OUT = f"{RUN}/test_predictions.csv"
 
 
 class NeverSpike:
@@ -39,7 +43,7 @@ def best_cutoff(y, p):
     return grid[int(np.argmax(f1s))]
 
 
-FIXED_CUTOFF = {"never_spike": 1.01, "persistence": 0.1001}  # never_spike never flags; persistence = $100
+FIXED_CUTOFF = {"never_spike": 1.01, "persistence": THRESHOLD / 1000 - 1e-9}
 
 df = pd.read_csv(IN, parse_dates=["timestamp"])
 features = [c for c in df.columns if c not in ("timestamp", "spike", "split")]

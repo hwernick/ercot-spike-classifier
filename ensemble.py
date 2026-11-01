@@ -1,0 +1,100 @@
+import numpy as np
+import pandas as pd
+import os
+import sys
+from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
+from sklearn.model_selection import TimeSeriesSplit
+from sklearn.metrics import (average_precision_score, roc_auc_score, brier_score_loss,
+                             f1_score, precision_score, recall_score)
+
+THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
+RUN = f"data/processed/spike_{int(THRESHOLD)}"
+MODEL_TABLE = f"{RUN}/model_table.csv"
+OUT = f"{RUN}/ensemble_predictions.csv"
+
+
+def make_models():
+    return {
+        "random_forest": RandomForestClassifier(n_estimators=300, min_samples_leaf=20,
+                                                n_jobs=-1, random_state=0),
+        "boosting": HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, random_state=0),
+    }
+
+
+def best_cutoff(y, p):
+    grid = np.linspace(0.005, 0.5, 100)
+    f1s = [f1_score(y, p >= t, zero_division=0) for t in grid]
+    return grid[int(np.argmax(f1s))]
+
+
+df = pd.read_csv(MODEL_TABLE, parse_dates=["timestamp"])
+features = [c for c in df.columns if c not in ("timestamp", "spike", "split")]
+train = df[df["split"] == "train"].reset_index(drop=True)
+test = df[df["split"] == "test"].reset_index(drop=True)
+X_tr, y_tr = train[features], train["spike"].astype(int)
+X_te, y_te = test[features], test["spike"].astype(int)
+
+# 1. Out-of-fold predictions on the training years (time-blocked CV)
+tscv = TimeSeriesSplit(n_splits=5)
+val_idx_all = []
+oof = {"random_forest": [], "boosting": []}
+for tr_idx, va_idx in tscv.split(X_tr):
+    val_idx_all.append(va_idx)
+    for name, model in make_models().items():
+        model.fit(X_tr.iloc[tr_idx], y_tr.iloc[tr_idx])
+        oof[name].append(model.predict_proba(X_tr.iloc[va_idx])[:, 1])
+
+val_idx = np.concatenate(val_idx_all)
+y_oof = y_tr.values[val_idx]
+p_rf_oof = np.concatenate(oof["random_forest"])
+p_gb_oof = np.concatenate(oof["boosting"])
+
+# 2. Choose the blend weight on training CV only
+weights = np.round(np.arange(0, 1.01, 0.1), 2)
+ap_by_w = {w: average_precision_score(y_oof, w * p_rf_oof + (1 - w) * p_gb_oof) for w in weights}
+best_w = max(ap_by_w, key=ap_by_w.get)
+print("Weight on random forest -> training CV PR-AUC")
+for w in weights:
+    print(f"  {w:.1f}  {ap_by_w[w]:.4f}")
+print(f"Best weight on random forest: {best_w}")
+
+# 3. Refit both models on all training years and score the test years once
+models = make_models()
+for m in models.values():
+    m.fit(X_tr, y_tr)
+p_rf_te = models["random_forest"].predict_proba(X_te)[:, 1]
+p_gb_te = models["boosting"].predict_proba(X_te)[:, 1]
+
+blend_name = f"blend (w={best_w})"
+candidates = {
+    "random_forest": (p_rf_oof, p_rf_te),
+    "boosting": (p_gb_oof, p_gb_te),
+    blend_name: (best_w * p_rf_oof + (1 - best_w) * p_gb_oof,
+                 best_w * p_rf_te + (1 - best_w) * p_gb_te),
+}
+
+# 4. Compare on the test years, each with a cutoff chosen on training CV
+rows = []
+for name, (po, pt) in candidates.items():
+    cutoff = best_cutoff(y_oof, po)
+    pred = (pt >= cutoff).astype(int)
+    rows.append({
+        "model": name,
+        "test_pr_auc": round(average_precision_score(y_te, pt), 4),
+        "test_roc_auc": round(roc_auc_score(y_te, pt), 4),
+        "test_brier": round(brier_score_loss(y_te, pt), 4),
+        "cutoff": round(cutoff, 3),
+        "test_f1": round(f1_score(y_te, pred, zero_division=0), 3),
+        "test_precision": round(precision_score(y_te, pred, zero_division=0), 3),
+        "test_recall": round(recall_score(y_te, pred, zero_division=0), 3),
+        "hours_flagged": int(pred.sum()),
+    })
+
+print("\nTest-year comparison:")
+print(pd.DataFrame(rows).to_string(index=False))
+
+pd.DataFrame({
+    "timestamp": test["timestamp"], "spike": y_te,
+    "random_forest": p_rf_te, "boosting": p_gb_te, "blend": candidates[blend_name][1],
+}).to_csv(OUT, index=False)
+print(f"\nSaved predictions to {OUT}")

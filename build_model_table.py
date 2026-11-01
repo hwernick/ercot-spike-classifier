@@ -1,11 +1,15 @@
+import os
+import sys
 import numpy as np
 import pandas as pd
 
 IN = "data/processed/houston_hourly_full.csv"
-OUT = "data/processed/model_table.csv"
-THRESHOLD = 100              # spike = Houston price above $100/MWh
+THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100   # spike = price above this $/MWh
+RUN = f"data/processed/spike_{int(THRESHOLD)}"
+OUT = f"{RUN}/model_table.csv"
 START = "2019-01-01"
-TRAIN_END = "2023-12-31"     # train 2019-2023, test 2024-2026
+TRAIN_END = "2023-12-31"
+os.makedirs(RUN, exist_ok=True)
 
 df = pd.read_csv(IN, parse_dates=["timestamp"])
 df = df[(df["timestamp"] >= START) & (~df["second_pass"])]
