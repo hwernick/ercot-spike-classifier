@@ -1,6 +1,9 @@
-import glob
-import os
-import pandas as pd
+# Reads every price file, filters the rows to Houston, averages the four 15-minute prices in each hour, counts how many
+# hours in each year were above $100, $200, $300, and $500, then prints the table.
+
+import glob #finds files by pattern and uses * as a wildcard
+import os #lets script interact with kernel
+import pandas as pd #for working with tables
 
 RAW = "data/raw"
 OUT = "data/processed/houston_hourly.csv"

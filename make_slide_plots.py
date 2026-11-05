@@ -53,14 +53,19 @@ plt.close(fig)
 y = preds["spike"]
 prevalence = y.mean()
 scores = [average_precision_score(y, preds[n]) for n in NAMES]
-fig, ax = plt.subplots(figsize=(8, 4.5))
-bars = ax.bar([LABELS[n] for n in NAMES], scores, color=[COLORS[n] for n in NAMES])
+short_labels = {"never_spike": "Never\nspike", "persistence": "Last hour's\nspike",
+                "logistic": "Logistic\nregression", "random_forest": "Random\nforest",
+                "boosting": "Boosting"}
+fig, ax = plt.subplots(figsize=(8, 5))
+bars = ax.bar([short_labels[n] for n in NAMES], scores,
+              color=[COLORS[n] for n in NAMES], width=0.6)
 for b, s in zip(bars, scores):
-    ax.text(b.get_x() + b.get_width() / 2, s + 0.01, f"{s:.2f}", ha="center")
+    ax.text(b.get_x() + b.get_width() / 2, s + 0.01, f"{s:.2f}", ha="center", fontsize=11)
 ax.axhline(prevalence, color="black", linestyle="--", linewidth=1,
            label=f"Spike rate in test years ({prevalence:.1%})")
 ax.set_ylabel("Test PR-AUC (higher is better)")
-ax.set_title("Model comparison on the 2024–2026 test years")
+ax.set_title("Model comparison on the 2024–2026 test years", pad=12)
+ax.set_ylim(0, max(scores) + 0.12)
 ax.legend(frameon=False, loc="upper right")
 fig.tight_layout()
 fig.savefig(f"{OUT_DIR}/2_model_comparison.png", dpi=200)
@@ -81,8 +86,8 @@ fig.savefig(f"{OUT_DIR}/3_precision_recall.png", dpi=200)
 plt.close(fig)
 
 # 4. Spike after a spike
-hot = test_df["price_lag1"] > THRESHOLD
-cold = test_df[test_df["price_lag1"] <= 100]
+hot = test_df[test_df["price_lag1"] > THRESHOLD]
+cold = test_df[test_df["price_lag1"] <= THRESHOLD]
 rates = [hot["spike"].mean(), cold["spike"].mean(), test_df["spike"].mean()]
 counts = [len(hot), len(cold), len(test_df)]
 labels = ["After a spike hour", "After a non-spike hour", "All test hours"]

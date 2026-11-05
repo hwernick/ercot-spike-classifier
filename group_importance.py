@@ -1,3 +1,8 @@
+# Shuffle groups of correlated features Importance measures how much the trained forest’s accuracy drops when a feature’s
+# values are scrambled across the test hours, so the link to the actual outcome is broken. A big drop means the model
+# relied on that feature, and a small drop means it didn’t.
+
+
 import numpy as np
 import pandas as pd
 import os

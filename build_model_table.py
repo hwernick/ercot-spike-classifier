@@ -1,3 +1,9 @@
+# Builds a table with one row per hour of Houston data from 2019 onward, where each row holds features computed only
+# from earlier hours (lagged prices, load, net load, wind and solar, plus calendar terms) and a label marking whether
+# that hour’s price exceeded the threshold. It then splits the rows into training data (through 2023) and test data
+# (2024 onward) and saves the result as model_table.csv.
+
+
 import os
 import sys
 import numpy as np

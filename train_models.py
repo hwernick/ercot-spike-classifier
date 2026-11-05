@@ -1,5 +1,10 @@
+# It trains five models on 2019–2023, sets each spike cutoff using
+# training data, then scores them once on 2024–2026.
+
+
 import numpy as np
 import pandas as pd
+import numpy as np
 import os
 import sys
 from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
@@ -66,6 +71,10 @@ tscv = TimeSeriesSplit(n_splits=5)
 rows = []
 test_preds = pd.DataFrame({"timestamp": test["timestamp"], "spike": y_te})
 
+
+
+
+# Where models actually get trained
 for name, model in models.items():
     # Time-blocked CV on the training years: each fold trains on the past and tests on the next block
     oof_p, oof_y, cv_pr = [], [], []
@@ -77,6 +86,7 @@ for name, model in models.items():
         cv_pr.append(average_precision_score(y_tr.iloc[va_idx], p))
     oof_p = np.concatenate(oof_p)
     oof_y = np.concatenate(oof_y)
+    print(f"{name}: CV PR-AUC mean {np.mean(cv_pr):.3f}, sd {np.std(cv_pr):.3f}, folds {np.round(cv_pr, 3)}")
 
     # Cutoff chosen on training CV only, unless it is a fixed baseline rule
     cutoff = FIXED_CUTOFF[name] if name in FIXED_CUTOFF else best_cutoff(oof_y, oof_p)
@@ -112,3 +122,5 @@ imp = permutation_importance(rf, X_te, y_te, scoring="average_precision",
 importance = pd.Series(imp.importances_mean, index=features).sort_values(ascending=False)
 print("\nRandom forest permutation importance (drop in test PR-AUC when shuffled):")
 print(importance.round(4).to_string())
+
+pd.DataFrame(rows).to_csv(f"{RUN}/model_results.csv", index=False)

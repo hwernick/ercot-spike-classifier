@@ -35,6 +35,11 @@ X_tr, y_tr = train[features], train["spike"].astype(int)
 X_te, y_te = test[features], test["spike"].astype(int)
 
 # 1. Out-of-fold predictions on the training years (time-blocked CV)
+# Fold 1: train on block 1, predict block 2.
+# Fold 2: train on blocks 1–2, predict block 3.
+# Fold 3: train on blocks 1–3, predict block 4.
+# Fold 4: train on blocks 1–4, predict block 5.
+
 tscv = TimeSeriesSplit(n_splits=5)
 val_idx_all = []
 oof = {"random_forest": [], "boosting": []}
@@ -50,6 +55,8 @@ p_rf_oof = np.concatenate(oof["random_forest"])
 p_gb_oof = np.concatenate(oof["boosting"])
 
 # 2. Choose the blend weight on training CV only
+# try every combination of boosting & RF from 0 to 1
+
 weights = np.round(np.arange(0, 1.01, 0.1), 2)
 ap_by_w = {w: average_precision_score(y_oof, w * p_rf_oof + (1 - w) * p_gb_oof) for w in weights}
 best_w = max(ap_by_w, key=ap_by_w.get)
@@ -98,3 +105,6 @@ pd.DataFrame({
     "random_forest": p_rf_te, "boosting": p_gb_te, "blend": candidates[blend_name][1],
 }).to_csv(OUT, index=False)
 print(f"\nSaved predictions to {OUT}")
+
+pd.Series(ap_by_w, name="training_cv_pr_auc").rename_axis("weight_on_forest").to_csv(f"{RUN}/blend_weights.csv")
+pd.DataFrame(rows).to_csv(f"{RUN}/ensemble_comparison.csv", index=False)
