@@ -43,11 +43,15 @@ X_te, y_te = test[features], test["spike"].astype(int)
 tscv = TimeSeriesSplit(n_splits=5)
 val_idx_all = []
 oof = {"random_forest": [], "boosting": []}
+folds = []  # one (actual, forest, boosting) tuple per fold, kept for the fold-spread check
 for tr_idx, va_idx in tscv.split(X_tr):
     val_idx_all.append(va_idx)
+    this_fold = {}
     for name, model in make_models().items():
         model.fit(X_tr.iloc[tr_idx], y_tr.iloc[tr_idx])
-        oof[name].append(model.predict_proba(X_tr.iloc[va_idx])[:, 1])
+        this_fold[name] = model.predict_proba(X_tr.iloc[va_idx])[:, 1]
+        oof[name].append(this_fold[name])
+    folds.append((y_tr.values[va_idx], this_fold["random_forest"], this_fold["boosting"]))
 
 val_idx = np.concatenate(val_idx_all)
 y_oof = y_tr.values[val_idx]
@@ -64,6 +68,22 @@ print("Weight on random forest -> training CV PR-AUC")
 for w in weights:
     print(f"  {w:.1f}  {ap_by_w[w]:.4f}")
 print(f"Best weight on random forest: {best_w}")
+
+# 2b. Fold-to-fold spread: score each training fold on its own, using the chosen weight
+fold_rows = []
+for i, (y_va, p_rf_va, p_gb_va) in enumerate(folds, 1):
+    fold_rows.append({
+        "fold": i,
+        "random_forest": average_precision_score(y_va, p_rf_va),
+        "boosting": average_precision_score(y_va, p_gb_va),
+        "blend": average_precision_score(y_va, best_w * p_rf_va + (1 - best_w) * p_gb_va),
+    })
+fold_df = pd.DataFrame(fold_rows)
+print("\nTraining CV PR-AUC by fold (mean, sd across folds):")
+for name in ["random_forest", "boosting", "blend"]:
+    s = fold_df[name].values
+    print(f"  {name}: mean {np.mean(s):.3f}, sd {np.std(s):.3f}, folds {np.round(s, 3)}")
+fold_df.to_csv(f"{RUN}/ensemble_fold_scores.csv", index=False)
 
 # 3. Refit both models on all training years and score the test years once
 models = make_models()
