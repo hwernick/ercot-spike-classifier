@@ -86,7 +86,9 @@ for label, run, rate_col in [("spike_100", OLD, "spike_100_rate"), ("scarcity", 
     t["lift"] = (t["test_pr_auc"] / base_rate).round(1)
     res.append(t)
 res = pd.concat(res, ignore_index=True)
-wide = res.pivot(index="model", columns="label", values=["test_pr_auc", "lift"])
+# The model mixture's name carries its weight, which differs by label, so line the rows up by the plain name.
+res["model_name"] = res["model"].str.replace(r" \(w=.*\)", "", regex=True)
+wide = res.pivot(index="model_name", columns="label", values=["test_pr_auc", "lift"])
 wide.columns = [f"{a}_{b}" for a, b in wide.columns]
 wide = wide.sort_values("test_pr_auc_scarcity", ascending=False)
 res.to_csv(f"{OUT}/results.csv", index=False)
