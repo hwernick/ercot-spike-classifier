@@ -13,8 +13,8 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import average_precision_score
 
-THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
-RUN = f"data/processed/spike_{int(THRESHOLD)}"
+from run_config import parse_run
+RUN = parse_run()["run"]   # "100" (default), another $ threshold, or "scarcity"
 N_BOOT = 2000
 COLS = ["model", "cv_pr_auc", "cv_pr_auc_sd", "test_pr_auc", "test_pr_auc_seed_sd", "test_roc_auc",
         "test_f1", "test_precision", "test_recall", "hours_flagged"]

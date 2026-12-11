@@ -16,8 +16,10 @@ from sklearn.inspection import permutation_importance
 from sklearn.metrics import (average_precision_score, roc_auc_score, brier_score_loss,
                              f1_score, precision_score, recall_score)
 
-THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
-RUN = f"data/processed/spike_{int(THRESHOLD)}"
+from run_config import parse_run, SCARCITY, HEAT_RATE
+CFG = parse_run()          # "100" (default), another $ threshold, or "scarcity"
+THRESHOLD = CFG["threshold"]
+RUN = CFG["run"]
 IN = f"{RUN}/model_table.csv"
 OUT = f"{RUN}/test_predictions.csv"
 
@@ -33,12 +35,17 @@ class NeverSpike:
 
 
 class Persistence:
-    """Baseline: predicts a spike if the previous hour's price was above $100 (score = price / 1000)."""
+    """Baseline: predicts a spike if the previous hour's price was above the spike line.
+    $ threshold runs: score = price / 1000, so the line sits at threshold / 1000.
+    Scarcity runs: score = (price / (18 x gas)) / 10, so the line (price = 18 x gas) sits at 0.1."""
     def fit(self, X, y):
         return self
 
     def predict_proba(self, X):
-        s = np.clip(X["price_lag1"].values / 1000, 0, 1)
+        if CFG["label"] == SCARCITY:
+            s = np.clip(X["price_lag1"].values / (HEAT_RATE * X["gas_price"].values) / 10, 0, 1)
+        else:
+            s = np.clip(X["price_lag1"].values / 1000, 0, 1)
         return np.column_stack([1 - s, s])
 
 
@@ -48,7 +55,8 @@ def best_cutoff(y, p):
     return grid[int(np.argmax(f1s))]
 
 
-FIXED_CUTOFF = {"never_spike": 1.01, "persistence": THRESHOLD / 1000 - 1e-9}
+PERSISTENCE_LINE = 0.1 if CFG["label"] == SCARCITY else THRESHOLD / 1000
+FIXED_CUTOFF = {"never_spike": 1.01, "persistence": PERSISTENCE_LINE - 1e-9}
 
 df = pd.read_csv(IN, parse_dates=["timestamp"])
 features = [c for c in df.columns if c not in ("timestamp", "spike", "split")]

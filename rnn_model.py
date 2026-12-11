@@ -6,7 +6,10 @@
 # sees the hour it predicts. It is scored on exactly the same hours, label, train/test split, time-ordered CV folds,
 # cutoff rule and metrics as the other models, so its row lines up with model_results.csv.
 #
-# Run after build_model_table.py:  python rnn_model.py [threshold]   (default 100)
+# For scarcity runs (python rnn_model.py scarcity) the previous trading day's gas price is also known in advance, so it
+# goes in next to the calendar terms.
+#
+# Run after build_model_table.py:  python rnn_model.py [threshold | scarcity]   (default 100)
 
 import os
 import sys
@@ -18,8 +21,8 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.metrics import (average_precision_score, roc_auc_score, brier_score_loss,
                              f1_score, precision_score, recall_score)
 
-THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
-RUN = f"data/processed/spike_{int(THRESHOLD)}"
+from run_config import parse_run
+RUN = parse_run()["run"]   # "100" (default), another $ threshold, or "scarcity"
 HOURLY = "data/processed/houston_hourly_full.csv"
 MODEL_TABLE = f"{RUN}/model_table.csv"
 START = "2019-01-01"   # same start as build_model_table.py
@@ -66,12 +69,14 @@ table = pd.read_csv(MODEL_TABLE, parse_dates=["timestamp"])
 table = table[table["timestamp"].map(pos_of).ge(WINDOW)]   # every row needs a full week of history
 dropped = len(pd.read_csv(MODEL_TABLE, usecols=["timestamp"])) - len(table)
 assert dropped == 0, f"{dropped} rows lack {WINDOW} hours of history; the GRU would not score the same hours"
+# Inputs known before the hour starts: calendar terms, plus the gas price for scarcity runs
+KNOWN = CALENDAR + [c for c in ["gas_price"] if c in table.columns]
 train = table[table["split"] == "train"].reset_index(drop=True)
 test = table[table["split"] == "test"].reset_index(drop=True)
 pos_tr = train["timestamp"].map(pos_of).to_numpy()
 pos_te = test["timestamp"].map(pos_of).to_numpy()
-cal_tr = train[CALENDAR].to_numpy(dtype=np.float32)
-cal_te = test[CALENDAR].to_numpy(dtype=np.float32)
+cal_tr = train[KNOWN].to_numpy(dtype=np.float32)
+cal_te = test[KNOWN].to_numpy(dtype=np.float32)
 y_tr = train["spike"].astype(int).to_numpy()
 y_te = test["spike"].astype(int).to_numpy()
 print(f"train: {len(train)} hours, test: {len(test)} hours, test spikes: {y_te.sum()}")
@@ -88,7 +93,7 @@ class SpikeGRU(nn.Module):
     def __init__(self):
         super().__init__()
         self.gru = nn.GRU(len(SERIES), HIDDEN, batch_first=True)
-        self.head = nn.Sequential(nn.Linear(HIDDEN + len(CALENDAR), 32), nn.ReLU(), nn.Linear(32, 1))
+        self.head = nn.Sequential(nn.Linear(HIDDEN + len(KNOWN), 32), nn.ReLU(), nn.Linear(32, 1))
 
     def forward(self, seq, cal):
         _, h = self.gru(seq)

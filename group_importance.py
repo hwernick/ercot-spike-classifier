@@ -11,8 +11,8 @@ import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import average_precision_score, precision_recall_curve
 
-THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
-RUN = f"data/processed/spike_{int(THRESHOLD)}"
+from run_config import parse_run
+RUN = parse_run()["run"]   # "100" (default), another $ threshold, or "scarcity"
 MODEL_TABLE = f"{RUN}/model_table.csv"
 PREDS = f"{RUN}/test_predictions.csv"
 PLOT = f"{RUN}/pr_curves.png"
@@ -24,10 +24,12 @@ GROUPS = {
     "load": ["load_lag1", "load_lag24"],
     "net load, wind, solar": ["net_load_lag1", "net_load_lag24", "wind_lag1", "solar_lag1"],
     "calendar": ["hour_sin", "hour_cos", "day_of_week", "is_weekend", "month_sin", "month_cos"],
+    "gas price": ["gas_price"],   # scarcity runs only
 }
 
 df = pd.read_csv(MODEL_TABLE, parse_dates=["timestamp"])
 features = [c for c in df.columns if c not in ("timestamp", "spike", "split")]
+GROUPS = {g: cols for g, cols in GROUPS.items() if set(cols) <= set(features)}
 
 # Make sure every feature belongs to exactly one group
 grouped = [c for cols in GROUPS.values() for c in cols]
