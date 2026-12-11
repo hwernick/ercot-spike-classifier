@@ -1,3 +1,7 @@
+# "Model mixture": a weighted average of the random forest's and boosting's predicted probabilities, with the
+# weight chosen on training CV only. Called a mixture rather than an "ensemble", because in ML "ensemble" usually
+# means bagging or boosting (the forest and boosting are already ensembles of trees in that sense).
+
 import numpy as np
 import pandas as pd
 import os
@@ -10,7 +14,7 @@ from sklearn.metrics import (average_precision_score, roc_auc_score, brier_score
 THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
 RUN = f"data/processed/spike_{int(THRESHOLD)}"
 MODEL_TABLE = f"{RUN}/model_table.csv"
-OUT = f"{RUN}/ensemble_predictions.csv"
+OUT = f"{RUN}/model_mixture_predictions.csv"
 
 
 def make_models():
@@ -58,7 +62,7 @@ y_oof = y_tr.values[val_idx]
 p_rf_oof = np.concatenate(oof["random_forest"])
 p_gb_oof = np.concatenate(oof["boosting"])
 
-# 2. Choose the blend weight on training CV only
+# 2. Choose the mixture weight on training CV only
 # try every combination of boosting & RF from 0 to 1
 
 weights = np.round(np.arange(0, 1.01, 0.1), 2)
@@ -76,14 +80,14 @@ for i, (y_va, p_rf_va, p_gb_va) in enumerate(folds, 1):
         "fold": i,
         "random_forest": average_precision_score(y_va, p_rf_va),
         "boosting": average_precision_score(y_va, p_gb_va),
-        "blend": average_precision_score(y_va, best_w * p_rf_va + (1 - best_w) * p_gb_va),
+        "model_mixture": average_precision_score(y_va, best_w * p_rf_va + (1 - best_w) * p_gb_va),
     })
 fold_df = pd.DataFrame(fold_rows)
 print("\nTraining CV PR-AUC by fold (mean, sd across folds):")
-for name in ["random_forest", "boosting", "blend"]:
+for name in ["random_forest", "boosting", "model_mixture"]:
     s = fold_df[name].values
     print(f"  {name}: mean {np.mean(s):.3f}, sd {np.std(s):.3f}, folds {np.round(s, 3)}")
-fold_df.to_csv(f"{RUN}/ensemble_fold_scores.csv", index=False)
+fold_df.to_csv(f"{RUN}/model_mixture_fold_scores.csv", index=False)
 
 # 3. Refit both models on all training years and score the test years once
 models = make_models()
@@ -92,11 +96,11 @@ for m in models.values():
 p_rf_te = models["random_forest"].predict_proba(X_te)[:, 1]
 p_gb_te = models["boosting"].predict_proba(X_te)[:, 1]
 
-blend_name = f"blend (w={best_w})"
+mixture_name = f"model mixture (w={best_w})"
 candidates = {
     "random_forest": (p_rf_oof, p_rf_te),
     "boosting": (p_gb_oof, p_gb_te),
-    blend_name: (best_w * p_rf_oof + (1 - best_w) * p_gb_oof,
+    mixture_name: (best_w * p_rf_oof + (1 - best_w) * p_gb_oof,
                  best_w * p_rf_te + (1 - best_w) * p_gb_te),
 }
 
@@ -122,9 +126,9 @@ print(pd.DataFrame(rows).to_string(index=False))
 
 pd.DataFrame({
     "timestamp": test["timestamp"], "spike": y_te,
-    "random_forest": p_rf_te, "boosting": p_gb_te, "blend": candidates[blend_name][1],
+    "random_forest": p_rf_te, "boosting": p_gb_te, "model_mixture": candidates[mixture_name][1],
 }).to_csv(OUT, index=False)
 print(f"\nSaved predictions to {OUT}")
 
-pd.Series(ap_by_w, name="training_cv_pr_auc").rename_axis("weight_on_forest").to_csv(f"{RUN}/blend_weights.csv")
-pd.DataFrame(rows).to_csv(f"{RUN}/ensemble_comparison.csv", index=False)
+pd.Series(ap_by_w, name="training_cv_pr_auc").rename_axis("weight_on_forest").to_csv(f"{RUN}/mixture_weights.csv")
+pd.DataFrame(rows).to_csv(f"{RUN}/model_mixture_comparison.csv", index=False)
