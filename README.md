@@ -90,8 +90,8 @@ Plots: `make_slide_plots.py`, `model_mixture_plot.py`, `group_importance.py`, `t
 (the last one needs `build_model_table.py` and `train_models.py` run at 100, 200 and 1000).
 `random_forest_tuning.py` searches forest settings on training CV. `findThreshold.py` counts spike hours by year.
 
-Packages: pandas, numpy, scikit-learn, matplotlib, openpyxl, requests, python-dotenv, and torch for the GRU and
-`meta_months.py`.
+Packages: pandas, numpy, scikit-learn, matplotlib, openpyxl, requests, python-dotenv, and torch for the GRU,
+`meta_months.py` and `meta_zones.py`.
 
 ## Models
 
@@ -166,3 +166,87 @@ Test PR-AUC on the day-8-onward hours of the 33 test months (seed mean, with the
   meta-learning more room, since the held-out zone is truly new.
 - The scarcity label here is the one on `tune-random-forest` at the time of the run: price above 18 times the previous
   trading day's Henry Hub price, with no price floor.
+
+## Meta-learning: each zone as a task
+
+`meta_zones.py` asks the same question as `meta_months.py` across places instead of time. A model has to start
+predicting spikes in an ERCOT load zone it was never trained on, with only that zone's last 30 days of data. Does a net
+that learned across the other zones how to adapt quickly (Reptile) beat the same net trained the usual way on the
+other zones and fine-tuned on those 30 days?
+
+```
+python build_zone_hourly.py         # every load zone's price + weather-zone load -> data/processed/zones_hourly.csv.gz
+python build_model_table.py 100 && python meta_zones.py 100
+python build_model_table.py scarcity && python meta_zones.py scarcity
+python meta_zones.py 100 90         # optional second argument: the adapt window in days (default 30)
+```
+
+`build_zone_hourly.py` reads the raw ERCOT real-time load-zone prices (`*RTMLZHBSPP*.xlsx`) and native load by weather
+zone (`*load*.xls*`). Its hours are labelled one hour later than `houston_hourly_full.csv`; `meta_zones.py` shifts them
+back and drops the repeated fall hour, and then Houston's prices and load match the existing file exactly (largest
+price difference half a cent). It rebuilds Houston's model table with the zone data and checks it against
+`model_table.csv` before it trains anything.
+
+- **Zones:** Houston, North, South and West are each held out in turn. Austin (AEN), San Antonio (CPS), LCRA and
+  Rayburn are only ever training zones.
+- **Features:** the usual 19 (20 with gas for scarcity), built from each zone's own price. ERCOT gives load by weather
+  zone, so zone load is approximate: Houston = Coast, North = North + North Central + East, South = South + South
+  Central, West = West + Far West, Austin, San Antonio and LCRA = South Central, Rayburn = North Central. Wind and solar
+  are statewide. Load and net load are divided by the zone's mean load (training zones over 2019 to 2023, the held-out
+  zone over its adapt window only) so zones of different size are comparable.
+- **Meta net:** the same small net as `meta_months.py`. Reptile, 3,000 times: pick 5 random 30-day stretches from
+  random training zones, take K gradient steps on each, move the shared weights toward their average. At test time
+  it takes the same K steps on the held-out zone's last 30 days of 2023.
+- **Plain net:** the same net trained with Adam on every training-zone hour, then fine-tuned on the same 30 days.
+- **Forests:** the usual forest settings, trained on the other zones, on the 30 days only, and, as a reference, on the
+  held-out zone's own 2019 to 2023 (what five years of local data buy). Persistence as in `train_models.py`.
+- **Settings:** chosen once per label with North held out, training through 2022, adapting on North's last 30 days of
+  2022 and scoring 2023 (`tuning_2023.csv`). Then everything is retrained through 2023 and scored on each held-out
+  zone's hours from January 2024 to September 2026.
+- **Noise:** 5 seeds per net; gaps to the fine-tuned plain net use the same week-block resampling as the other scripts.
+
+Outputs in `<run folder>/meta_zones/adapt_30d/`: `results.csv`, `by_seed.csv`, `tuning_2023.csv`,
+`zone_base_rates.csv`, `test_predictions_<ZONE>.csv`.
+
+### Results (December 2026 run)
+
+Test PR-AUC on each held-out zone's 2024 to September 2026 hours (nets are the average of 5 seeds):
+
+| $100 label | Houston | North | South | West |
+|---|---|---|---|---|
+| Base rate | 2.2% | 2.7% | 2.7% | 4.1% |
+| Meta net, adapted on 30 days | 0.541 | 0.611 | 0.658 | 0.557 |
+| Meta net, not adapted | 0.535 | 0.604 | 0.652 | 0.534 |
+| Plain net, fine-tuned on 30 days | 0.509 | 0.591 | 0.638 | 0.463 |
+| Forest, other zones only | **0.620** | **0.692** | **0.708** | 0.608 |
+| Forest, 30 days only | 0.258 | 0.324 | 0.392 | 0.603 |
+| Forest, zone's own 2019 to 2023 | 0.589 | 0.683 | 0.698 | **0.702** |
+| Last hour's price | 0.584 | 0.659 | 0.688 | 0.658 |
+
+| Scarcity label ($100 floor) | Houston | North | South | West |
+|---|---|---|---|---|
+| Base rate | 1.8% | 2.2% | 2.3% | 3.7% |
+| Meta net, adapted on 30 days | 0.486 | 0.544 | 0.617 | 0.464 |
+| Meta net, not adapted | 0.480 | 0.538 | 0.610 | 0.457 |
+| Plain net, fine-tuned on 30 days | 0.462 | 0.553 | 0.609 | 0.388 |
+| Forest, other zones only | 0.464 | 0.546 | 0.614 | 0.488 |
+| Forest, 30 days only | 0.181 | 0.253 | 0.304 | 0.452 |
+| Forest, zone's own 2019 to 2023 | 0.469 | 0.521 | 0.596 | 0.582 |
+| Last hour's price | **0.497** | **0.577** | **0.626** | **0.603** |
+
+- **Unlike months, here the meta net beats the plain net.** On $100 it is ahead in all four zones (meta minus plain
+  +0.032 Houston, +0.020 North, +0.020 South, +0.093 West; every 95% interval above zero). On scarcity it is ahead in
+  Houston (+0.024, interval 0.001 to 0.046) and West (+0.075, 0.060 to 0.091); North and South are too close to call.
+- **Most of that edge is a better starting point, not the 30 days.** The meta net is already ahead before it adapts;
+  the 30-day adaptation adds about +0.005 to +0.02 (small but above zero in 7 of 8 cases). Fine-tuning barely moves
+  the plain net. The meta net is also more stable across seeds (sd about 0.01 outside West, against 0.03 to 0.09 for the
+  plain net).
+- **But a forest trained only on the other zones beats every net on $100**, and on Houston, North and South it even
+  edges out a forest trained on the zone's own five years. Spike patterns transfer well between zones in the same
+  grid, and West (the most different zone) is the only one where local history clearly wins.
+- **On scarcity, last hour's price is best in every zone,** and no learned model clearly beats it.
+- 30 days of a zone's own data alone are not enough to train a forest, except in West, where spikes are frequent.
+- Caveat: settings were picked on 2023 with North held out, where the plain net was slightly ahead of the meta net
+  (0.753 against 0.735 on $100), so the test-period lead for the meta net was not something the tuning chased.
+- The scarcity label here is the one on `tune-random-forest` at the time of the run: price above both 18 times the
+  previous trading day's Henry Hub price and $100.
