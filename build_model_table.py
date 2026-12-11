@@ -5,16 +5,18 @@
 #
 #   python build_model_table.py            spike = price above $100/MWh (default)
 #   python build_model_table.py 200        spike = price above $200/MWh
-#   python build_model_table.py scarcity   spike = scarcity hour: price above 18 x the previous trading day's
-#                                          Henry Hub gas price (run fetch_gas_price.py first). Adds that gas price
-#                                          as a 20th feature, so the model knows where the line sits.
+#   python build_model_table.py scarcity   spike = scarcity hour: price above both 18 x the previous trading day's
+#                                          Henry Hub gas price and $100 (run fetch_gas_price.py first). Adds that
+#                                          gas price as a 20th feature, so the model knows where the line sits.
+#   python build_model_table.py scarcity_nofloor
+#                                          the same without the $100 floor: price above 18 x gas only.
 
 
 import os
 import sys
 import numpy as np
 import pandas as pd
-from run_config import parse_run, SCARCITY, HEAT_RATE, GAS_FILE
+from run_config import parse_run, scarcity_line, SCARCITY, HEAT_RATE, GAS_FILE
 
 IN = "data/processed/houston_hourly_full.csv"
 CFG = parse_run()
@@ -67,7 +69,7 @@ if CFG["label"] == SCARCITY:
     matched = pd.merge_asof(op_day.reset_index(), gas, left_on="op_day", right_on="date",
                             allow_exact_matches=False, direction="backward").set_index("timestamp")
     feat["gas_price"] = matched["henry_hub"]
-    line = HEAT_RATE * feat["gas_price"]
+    line = scarcity_line(feat["gas_price"], CFG["floor"])
 else:
     line = THRESHOLD
 
@@ -89,8 +91,8 @@ print(table.groupby("split")["spike"].agg(["count", "mean"]).round(4).to_string(
 print("\nSpike hours by year:")
 print(table.groupby(table["timestamp"].dt.year)["spike"].agg(["count", "sum"]).to_string())
 if CFG["label"] == SCARCITY:
-    cut = HEAT_RATE * table["gas_price"]
-    print(f"\nScarcity line ({HEAT_RATE} x gas) by year, $/MWh:")
+    cut = scarcity_line(table["gas_price"], CFG["floor"])
+    print(f"\nScarcity line ({HEAT_RATE} x gas, floor ${CFG['floor']}) by year, $/MWh:")
     print(cut.groupby(table["timestamp"].dt.year).agg(["mean", "min", "max"]).round(1).to_string())
 print("\nFeatures:", features)
 print(f"\nSaved to {OUT}")
