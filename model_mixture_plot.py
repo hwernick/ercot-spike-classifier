@@ -1,11 +1,13 @@
+import os
 import pandas as pd
 import matplotlib.pyplot as plt
 
 RUN = "data/processed/spike_100"
-OUT = f"{RUN}/slides/6_ensemble.png"
+OUT = f"{RUN}/slides/6_model_mixture.png"
+os.makedirs(f"{RUN}/slides", exist_ok=True)
 
-weights = pd.read_csv(f"{RUN}/blend_weights.csv")
-comp = pd.read_csv(f"{RUN}/ensemble_comparison.csv")
+weights = pd.read_csv(f"{RUN}/mixture_weights.csv")
+comp = pd.read_csv(f"{RUN}/model_mixture_comparison.csv")
 best = weights.loc[weights["training_cv_pr_auc"].idxmax()]
 w = best["weight_on_forest"]
 
@@ -27,8 +29,8 @@ ax1.set_title("1. Choose the weight on training data")
 
 # Right: compare on held-out test years
 values = [test_score("random_forest"), test_score("boosting"),
-          comp.loc[comp["model"].str.startswith("blend"), "test_pr_auc"].iloc[0]]
-labels = ["Random forest", "Boosting", f"Blend (w={w:.1f})"]
+          comp.loc[comp["model"].str.startswith("model mixture"), "test_pr_auc"].iloc[0]]
+labels = ["Random forest", "Boosting", f"Model mixture (w={w:.1f})"]
 bars = ax2.bar(labels, values, color=["#2E7D5B", "#B0523B", "#D9A441"], width=0.6)
 for b, v in zip(bars, values):
     ax2.text(b.get_x() + b.get_width() / 2, v + 0.01, f"{v:.3f}", ha="center")
@@ -38,7 +40,7 @@ ax2.set_title("2. Compare on held-out test years")
 
 for ax in (ax1, ax2):
     ax.spines[["top", "right"]].set_visible(False)
-fig.suptitle("Blending the forest with boosting didn't beat the forest alone", fontsize=13)
+fig.suptitle("Mixing the forest with boosting didn't beat the forest alone", fontsize=13)
 fig.tight_layout()
 fig.savefig(OUT, dpi=200)
 print("Saved", OUT)

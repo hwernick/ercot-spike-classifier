@@ -99,6 +99,7 @@ for name, model in models.items():
     rows.append({
         "model": name,
         "cv_pr_auc": round(np.mean(cv_pr), 4),
+        "cv_pr_auc_sd": round(np.std(cv_pr), 4),
         "test_pr_auc": round(average_precision_score(y_te, p_te), 4),
         "test_roc_auc": round(roc_auc_score(y_te, p_te), 4),
         "test_brier": round(brier_score_loss(y_te, p_te), 4),
