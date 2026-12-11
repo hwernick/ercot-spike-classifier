@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import average_precision_score, precision_recall_curve
 
-from run_config import parse_run, SCARCITY, HEAT_RATE
+from run_config import parse_run, scarcity_line, SCARCITY, HEAT_RATE
 CFG = parse_run()          # "100" (default), another $ threshold, or "scarcity"
 THRESHOLD = CFG["threshold"]
 RUN = CFG["run"]
@@ -45,7 +45,8 @@ ax.bar(by_year.index, by_year.values,
        color=["#2E7D5B" if y <= 2023 else "#B0523B" for y in by_year.index])
 ax.set_xticks(by_year.index)
 ax.set_xticklabels([str(y) if y < 2026 else "2026*" for y in by_year.index])
-ax.set_ylabel(f"Hours above {HEAT_RATE} x gas price (%)" if CFG["label"] == SCARCITY
+scarcity_name = f"{HEAT_RATE} x gas" + (f" and ${CFG['floor']}" if CFG.get("floor") else " price")
+ax.set_ylabel(f"Hours above {scarcity_name} (%)" if CFG["label"] == SCARCITY
               else f"Hours above ${THRESHOLD:,.0f}/MWh (%)")
 ax.set_title("Price spikes by year in Houston")
 fig.text(0.01, 0.01, "Green = training years, red = test years. *2026 runs through October 24.",
@@ -91,7 +92,7 @@ fig.savefig(f"{OUT_DIR}/3_precision_recall.png", dpi=200)
 plt.close(fig)
 
 # 4. Spike after a spike
-line = HEAT_RATE * test_df["gas_price"] if CFG["label"] == SCARCITY else THRESHOLD
+line = scarcity_line(test_df["gas_price"], CFG["floor"]) if CFG["label"] == SCARCITY else THRESHOLD
 hot = test_df[test_df["price_lag1"] > line]
 cold = test_df[test_df["price_lag1"] <= line]
 rates = [hot["spike"].mean(), cold["spike"].mean(), test_df["spike"].mean()]
