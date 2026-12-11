@@ -2,16 +2,24 @@
 # from earlier hours (lagged prices, load, net load, wind and solar, plus calendar terms) and a label marking whether
 # that hour’s price exceeded the threshold. It then splits the rows into training data (through 2023) and test data
 # (2024 onward) and saves the result as model_table.csv.
+#
+#   python build_model_table.py            spike = price above $100/MWh (default)
+#   python build_model_table.py 200        spike = price above $200/MWh
+#   python build_model_table.py scarcity   spike = scarcity hour: price above 18 x the previous trading day's
+#                                          Henry Hub gas price (run fetch_gas_price.py first). Adds that gas price
+#                                          as a 20th feature, so the model knows where the line sits.
 
 
 import os
 import sys
 import numpy as np
 import pandas as pd
+from run_config import parse_run, SCARCITY, HEAT_RATE, GAS_FILE
 
 IN = "data/processed/houston_hourly_full.csv"
-THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100   # spike = price above this $/MWh
-RUN = f"data/processed/spike_{int(THRESHOLD)}"
+CFG = parse_run()
+THRESHOLD = CFG["threshold"]   # spike = price above this $/MWh (None for scarcity hours)
+RUN = CFG["run"]
 OUT = f"{RUN}/model_table.csv"
 START = "2019-01-01"
 TRAIN_END = "2023-12-31"
@@ -50,8 +58,21 @@ feat["is_weekend"] = (t.dayofweek >= 5).astype(int)
 feat["month_sin"] = np.sin(2 * np.pi * t.month / 12)
 feat["month_cos"] = np.cos(2 * np.pi * t.month / 12)
 
+if CFG["label"] == SCARCITY:
+    # Gas price known before the hour starts: the last Henry Hub trading day strictly before the hour's operating
+    # day. Timestamps are hour-ending, so midnight (hour ending 24) belongs to the day before. Weekends and holidays
+    # carry the last trading day's price forward.
+    gas = pd.read_csv(GAS_FILE, parse_dates=["date"]).sort_values("date")
+    op_day = pd.DataFrame({"op_day": (feat.index - pd.Timedelta(hours=1)).normalize()}, index=feat.index)
+    matched = pd.merge_asof(op_day.reset_index(), gas, left_on="op_day", right_on="date",
+                            allow_exact_matches=False, direction="backward").set_index("timestamp")
+    feat["gas_price"] = matched["henry_hub"]
+    line = HEAT_RATE * feat["gas_price"]
+else:
+    line = THRESHOLD
+
 # Target: is this hour a spike?
-feat["spike"] = (df["houston_price"] > THRESHOLD).astype(float).where(df["houston_price"].notna())
+feat["spike"] = (df["houston_price"] > line).astype(float).where(df["houston_price"].notna())
 
 table = feat.dropna()
 table["split"] = np.where(table.index <= pd.Timestamp(TRAIN_END), "train", "test")
@@ -67,5 +88,9 @@ print("\nSpike rate by split:")
 print(table.groupby("split")["spike"].agg(["count", "mean"]).round(4).to_string())
 print("\nSpike hours by year:")
 print(table.groupby(table["timestamp"].dt.year)["spike"].agg(["count", "sum"]).to_string())
+if CFG["label"] == SCARCITY:
+    cut = HEAT_RATE * table["gas_price"]
+    print(f"\nScarcity line ({HEAT_RATE} x gas) by year, $/MWh:")
+    print(cut.groupby(table["timestamp"].dt.year).agg(["mean", "min", "max"]).round(1).to_string())
 print("\nFeatures:", features)
 print(f"\nSaved to {OUT}")

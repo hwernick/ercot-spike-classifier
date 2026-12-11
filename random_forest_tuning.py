@@ -6,8 +6,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.metrics import average_precision_score
 
-THRESHOLD = float(sys.argv[1]) if len(sys.argv) > 1 else 100
-RUN = f"data/processed/spike_{int(THRESHOLD)}"
+from run_config import parse_run
+RUN = parse_run()["run"]   # "100" (default), another $ threshold, or "scarcity"
 MODEL_TABLE = f"{RUN}/model_table.csv"
 OUT = f"{RUN}/rf_tuning.csv"
 

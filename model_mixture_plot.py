@@ -1,8 +1,9 @@
 import os
 import pandas as pd
 import matplotlib.pyplot as plt
+from run_config import parse_run
 
-RUN = "data/processed/spike_100"
+RUN = parse_run()["run"]   # "100" (default), another $ threshold, or "scarcity"
 OUT = f"{RUN}/slides/6_model_mixture.png"
 os.makedirs(f"{RUN}/slides", exist_ok=True)
 
