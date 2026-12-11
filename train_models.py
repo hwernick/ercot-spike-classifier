@@ -1,5 +1,12 @@
+# It trains five models on 2019–2023, sets each spike cutoff using
+# training data, then scores them once on 2024–2026.
+
+
 import numpy as np
 import pandas as pd
+import numpy as np
+import os
+import sys
 from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import TimeSeriesSplit
@@ -9,8 +16,12 @@ from sklearn.inspection import permutation_importance
 from sklearn.metrics import (average_precision_score, roc_auc_score, brier_score_loss,
                              f1_score, precision_score, recall_score)
 
-IN = "data/processed/model_table.csv"
-OUT = "data/processed/test_predictions.csv"
+from run_config import parse_run, SCARCITY, HEAT_RATE
+CFG = parse_run()          # "100" (default), another $ threshold, or "scarcity"
+THRESHOLD = CFG["threshold"]
+RUN = CFG["run"]
+IN = f"{RUN}/model_table.csv"
+OUT = f"{RUN}/test_predictions.csv"
 
 
 class NeverSpike:
@@ -24,12 +35,17 @@ class NeverSpike:
 
 
 class Persistence:
-    """Baseline: predicts a spike if the previous hour's price was above $100 (score = price / 1000)."""
+    """Baseline: predicts a spike if the previous hour's price was above the spike line.
+    $ threshold runs: score = price / 1000, so the line sits at threshold / 1000.
+    Scarcity runs: score = (price / (18 x gas)) / 10, so the line (price = 18 x gas) sits at 0.1."""
     def fit(self, X, y):
         return self
 
     def predict_proba(self, X):
-        s = np.clip(X["price_lag1"].values / 1000, 0, 1)
+        if CFG["label"] == SCARCITY:
+            s = np.clip(X["price_lag1"].values / (HEAT_RATE * X["gas_price"].values) / 10, 0, 1)
+        else:
+            s = np.clip(X["price_lag1"].values / 1000, 0, 1)
         return np.column_stack([1 - s, s])
 
 
@@ -39,7 +55,8 @@ def best_cutoff(y, p):
     return grid[int(np.argmax(f1s))]
 
 
-FIXED_CUTOFF = {"never_spike": 1.01, "persistence": 0.1001}  # never_spike never flags; persistence = $100
+PERSISTENCE_LINE = 0.1 if CFG["label"] == SCARCITY else THRESHOLD / 1000
+FIXED_CUTOFF = {"never_spike": 1.01, "persistence": PERSISTENCE_LINE - 1e-9}
 
 df = pd.read_csv(IN, parse_dates=["timestamp"])
 features = [c for c in df.columns if c not in ("timestamp", "spike", "split")]
@@ -62,6 +79,10 @@ tscv = TimeSeriesSplit(n_splits=5)
 rows = []
 test_preds = pd.DataFrame({"timestamp": test["timestamp"], "spike": y_te})
 
+
+
+
+# Where models actually get trained
 for name, model in models.items():
     # Time-blocked CV on the training years: each fold trains on the past and tests on the next block
     oof_p, oof_y, cv_pr = [], [], []
@@ -73,6 +94,7 @@ for name, model in models.items():
         cv_pr.append(average_precision_score(y_tr.iloc[va_idx], p))
     oof_p = np.concatenate(oof_p)
     oof_y = np.concatenate(oof_y)
+    print(f"{name}: CV PR-AUC mean {np.mean(cv_pr):.3f}, sd {np.std(cv_pr):.3f}, folds {np.round(cv_pr, 3)}")
 
     # Cutoff chosen on training CV only, unless it is a fixed baseline rule
     cutoff = FIXED_CUTOFF[name] if name in FIXED_CUTOFF else best_cutoff(oof_y, oof_p)
@@ -85,6 +107,7 @@ for name, model in models.items():
     rows.append({
         "model": name,
         "cv_pr_auc": round(np.mean(cv_pr), 4),
+        "cv_pr_auc_sd": round(np.std(cv_pr), 4),
         "test_pr_auc": round(average_precision_score(y_te, p_te), 4),
         "test_roc_auc": round(roc_auc_score(y_te, p_te), 4),
         "test_brier": round(brier_score_loss(y_te, p_te), 4),
@@ -108,3 +131,5 @@ imp = permutation_importance(rf, X_te, y_te, scoring="average_precision",
 importance = pd.Series(imp.importances_mean, index=features).sort_values(ascending=False)
 print("\nRandom forest permutation importance (drop in test PR-AUC when shuffled):")
 print(importance.round(4).to_string())
+
+pd.DataFrame(rows).to_csv(f"{RUN}/model_results.csv", index=False)

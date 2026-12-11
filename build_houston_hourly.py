@@ -1,3 +1,7 @@
+# Reads the load files, lines up price and load hour by hour, and saves the merged table that everything
+# downstream uses.
+
+
 import glob
 import os
 import pandas as pd

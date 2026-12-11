@@ -1,13 +1,18 @@
 import os
+import sys
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import average_precision_score, precision_recall_curve
 
-MODEL_TABLE = "data/processed/model_table.csv"
-PREDS = "data/processed/test_predictions.csv"
-OUT_DIR = "data/processed/slides"
+from run_config import parse_run, SCARCITY, HEAT_RATE
+CFG = parse_run()          # "100" (default), another $ threshold, or "scarcity"
+THRESHOLD = CFG["threshold"]
+RUN = CFG["run"]
+MODEL_TABLE = f"{RUN}/model_table.csv"
+PREDS = f"{RUN}/test_predictions.csv"
+OUT_DIR = f"{RUN}/slides"
 os.makedirs(OUT_DIR, exist_ok=True)
 
 NAMES = ["never_spike", "persistence", "logistic", "random_forest", "boosting"]
@@ -23,6 +28,8 @@ GROUPS = {
     "Net load, wind, solar": ["net_load_lag1", "net_load_lag24", "wind_lag1", "solar_lag1"],
     "Calendar": ["hour_sin", "hour_cos", "day_of_week", "is_weekend", "month_sin", "month_cos"],
 }
+if CFG["label"] == SCARCITY:
+    GROUPS["Gas price"] = ["gas_price"]
 
 plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.right": False})
 
@@ -38,7 +45,8 @@ ax.bar(by_year.index, by_year.values,
        color=["#2E7D5B" if y <= 2023 else "#B0523B" for y in by_year.index])
 ax.set_xticks(by_year.index)
 ax.set_xticklabels([str(y) if y < 2026 else "2026*" for y in by_year.index])
-ax.set_ylabel("Hours above $100/MWh (%)")
+ax.set_ylabel(f"Hours above {HEAT_RATE} x gas price (%)" if CFG["label"] == SCARCITY
+              else f"Hours above ${THRESHOLD:,.0f}/MWh (%)")
 ax.set_title("Price spikes by year in Houston")
 fig.text(0.01, 0.01, "Green = training years, red = test years. *2026 runs through October 24.",
          fontsize=8, color="#555555")
@@ -50,14 +58,19 @@ plt.close(fig)
 y = preds["spike"]
 prevalence = y.mean()
 scores = [average_precision_score(y, preds[n]) for n in NAMES]
-fig, ax = plt.subplots(figsize=(8, 4.5))
-bars = ax.bar([LABELS[n] for n in NAMES], scores, color=[COLORS[n] for n in NAMES])
+short_labels = {"never_spike": "Never\nspike", "persistence": "Last hour's\nspike",
+                "logistic": "Logistic\nregression", "random_forest": "Random\nforest",
+                "boosting": "Boosting"}
+fig, ax = plt.subplots(figsize=(8, 5))
+bars = ax.bar([short_labels[n] for n in NAMES], scores,
+              color=[COLORS[n] for n in NAMES], width=0.6)
 for b, s in zip(bars, scores):
-    ax.text(b.get_x() + b.get_width() / 2, s + 0.01, f"{s:.2f}", ha="center")
+    ax.text(b.get_x() + b.get_width() / 2, s + 0.01, f"{s:.2f}", ha="center", fontsize=11)
 ax.axhline(prevalence, color="black", linestyle="--", linewidth=1,
            label=f"Spike rate in test years ({prevalence:.1%})")
 ax.set_ylabel("Test PR-AUC (higher is better)")
-ax.set_title("Model comparison on the 2024–2026 test years")
+ax.set_title("Model comparison on the 2024–2026 test years", pad=12)
+ax.set_ylim(0, max(scores) + 0.12)
 ax.legend(frameon=False, loc="upper right")
 fig.tight_layout()
 fig.savefig(f"{OUT_DIR}/2_model_comparison.png", dpi=200)
@@ -78,8 +91,9 @@ fig.savefig(f"{OUT_DIR}/3_precision_recall.png", dpi=200)
 plt.close(fig)
 
 # 4. Spike after a spike
-hot = test_df[test_df["price_lag1"] > 100]
-cold = test_df[test_df["price_lag1"] <= 100]
+line = HEAT_RATE * test_df["gas_price"] if CFG["label"] == SCARCITY else THRESHOLD
+hot = test_df[test_df["price_lag1"] > line]
+cold = test_df[test_df["price_lag1"] <= line]
 rates = [hot["spike"].mean(), cold["spike"].mean(), test_df["spike"].mean()]
 counts = [len(hot), len(cold), len(test_df)]
 labels = ["After a spike hour", "After a non-spike hour", "All test hours"]

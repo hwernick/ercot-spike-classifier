@@ -1,12 +1,21 @@
+# Shuffle groups of correlated features Importance measures how much the trained forest’s accuracy drops when a feature’s
+# values are scrambled across the test hours, so the link to the actual outcome is broken. A big drop means the model
+# relied on that feature, and a small drop means it didn’t.
+
+
 import numpy as np
 import pandas as pd
+import os
+import sys
 import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import average_precision_score, precision_recall_curve
 
-MODEL_TABLE = "data/processed/model_table.csv"
-PREDS = "data/processed/test_predictions.csv"
-PLOT = "data/processed/pr_curves.png"
+from run_config import parse_run
+RUN = parse_run()["run"]   # "100" (default), another $ threshold, or "scarcity"
+MODEL_TABLE = f"{RUN}/model_table.csv"
+PREDS = f"{RUN}/test_predictions.csv"
+PLOT = f"{RUN}/pr_curves.png"
 
 # Feature groups: each group is shuffled as a unit
 GROUPS = {
@@ -15,10 +24,12 @@ GROUPS = {
     "load": ["load_lag1", "load_lag24"],
     "net load, wind, solar": ["net_load_lag1", "net_load_lag24", "wind_lag1", "solar_lag1"],
     "calendar": ["hour_sin", "hour_cos", "day_of_week", "is_weekend", "month_sin", "month_cos"],
+    "gas price": ["gas_price"],   # scarcity runs only
 }
 
 df = pd.read_csv(MODEL_TABLE, parse_dates=["timestamp"])
 features = [c for c in df.columns if c not in ("timestamp", "spike", "split")]
+GROUPS = {g: cols for g, cols in GROUPS.items() if set(cols) <= set(features)}
 
 # Make sure every feature belongs to exactly one group
 grouped = [c for cols in GROUPS.values() for c in cols]
